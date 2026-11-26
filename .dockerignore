@@ -1,0 +1,10 @@
+node_modules
+dist
+src/generated
+.env
+.env.*
+!.env.example
+*.log
+coverage
+*.postman_collection.json
+*.postman_environment.json

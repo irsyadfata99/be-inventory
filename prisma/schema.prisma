@@ -1,0 +1,313 @@
+// Inventory Kantor - Motionegg Studios
+// Prisma 7: URL database diatur di prisma.config.ts (bukan di sini)
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// ENUM
+// ============================================================
+
+enum Role {
+  SUPERADMIN
+  ADMIN
+  SPV
+  IT_SUPPORT
+}
+
+enum MachineStatus {
+  ONLINE   // heartbeat masuk, ada aktivitas
+  IDLE     // heartbeat masuk, tidak ada user / CPU rendah
+  OFFLINE  // heartbeat hilang > batas waktu
+}
+
+enum DeviceType {
+  PC
+  LAPTOP
+  SERVER
+  NETWORK  // MikroTik, switch, access point
+  NAS
+  PRINTER
+  OTHER
+}
+
+enum MachineSource {
+  AGENT   // agent terpasang, kirim data otomatis
+  EXPORT  // PC tanpa jaringan, data dari file export agent (upload manual)
+  MANUAL  // diinput lewat web (server, MikroTik, printer, dll.)
+}
+
+enum ComponentType {
+  CPU
+  MOTHERBOARD
+  RAM
+  STORAGE
+  GPU
+  PSU
+  CASING
+  MONITOR
+  BATTERY
+}
+
+enum ComponentSource {
+  AGENT   // terdeteksi otomatis
+  MANUAL  // diisi IT Support (PSU, Casing, Monitor, dll.)
+}
+
+enum NetworkSource {
+  DHCP
+  ARP
+}
+
+// ============================================================
+// AKUN APP & AUDIT
+// ============================================================
+
+// Login via IMAP @motioneggstudios.com, tidak menyimpan password.
+// Hanya email yang terdaftar di sini yang boleh masuk.
+model User {
+  id          String    @id @default(uuid())
+  email       String    @unique
+  name        String
+  role        Role
+  isActive    Boolean   @default(true)
+  lastLoginAt DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  createdBy   User?               @relation("UserCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers User[]             @relation("UserCreatedBy")
+  auditLogs   AuditLog[]
+  assignments MachineAssignment[] @relation("AssignedBy")
+
+  @@map("users")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String   // contoh: machine.assign, component.add, user.create
+  entityType String   // contoh: machine, employee, user
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================
+// MASTER DATA & KARYAWAN
+// ============================================================
+
+// Group: BOD, PRD, MNG
+model EmployeeGroup {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  employees Employee[]
+
+  @@map("employee_groups")
+}
+
+// Position: LRC Artist, IT Support, Project Manager, dll.
+model Position {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  employees Employee[]
+
+  @@map("positions")
+}
+
+// Level: Staff, Middle, Senior, Lead, Head of ..., dll.
+model Level {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  employees Employee[]
+
+  @@map("levels")
+}
+
+// Dept: Management, LRC, IT, dll. Satu karyawan bisa punya beberapa dept.
+model Department {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  employees Employee[]
+
+  @@map("departments")
+}
+
+model Employee {
+  id         String    @id @default(uuid())
+  name       String
+  email      String?   @unique // akun @motioneggstudios.com, divalidasi ke API be-webmail
+  groupId    String?
+  positionId String?
+  levelId    String?
+  joinDate   DateTime? @db.Date
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  group       EmployeeGroup?      @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  position    Position?           @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  level       Level?              @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  departments Department[]
+  assignments MachineAssignment[]
+
+  @@index([name])
+  @@map("employees")
+}
+
+// ============================================================
+// KOMPUTER
+// ============================================================
+
+model Machine {
+  id             String        @id @default(uuid())
+  hostname       String
+  type           DeviceType    @default(PC)
+  source         MachineSource @default(AGENT)
+  assetTag       String?       @unique // kode stiker, contoh: ME-PC-001
+  publicToken    String?       @unique // token acak untuk link QR publik /a/<token>
+  brand          String?       // contoh: HP, Dell, MikroTik, QNAP
+  model          String?       // contoh: Z440, CCR2004, TS-873A
+  serialNumber   String?
+  location       String?       // contoh: Ruang Render, Server Room
+  exportedAt     DateTime?     // waktu file export terakhir (source EXPORT)
+  agentId        String?       @unique // dibuat agent saat install pertama
+  agentTokenHash String?       @unique // token agent (hash), untuk auth heartbeat
+  agentVersion   String?
+  os             String?       // contoh: Windows 11 Pro 24H2
+  ipAddress      String?       // IP terakhir yang dilaporkan
+  loggedInUser   String?       // user Windows yang sedang login
+  status         MachineStatus @default(OFFLINE)
+  lastSeenAt     DateTime?
+  isShared       Boolean       @default(false)
+  sharedLabel    String?       // label untuk komputer bersama
+  notes          String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  interfaces     NetworkInterface[]
+  components     Component[]
+  assignments    MachineAssignment[]
+  metrics        MachineMetric[]
+  networkDevices NetworkDevice[]
+
+  @@index([status])
+  @@index([type])
+  @@map("machines")
+}
+
+// Satu PC bisa punya beberapa NIC (misal 1G + 10G)
+model NetworkInterface {
+  id         String   @id @default(uuid())
+  machineId  String
+  macAddress String   @unique // format: AA:BB:CC:DD:EE:FF
+  name       String?  // nama adapter Windows
+  ipAddress  String?
+  updatedAt  DateTime @updatedAt
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@map("network_interfaces")
+}
+
+// Riwayat pemakai. Aktif = endedAt null. 1 karyawan = 1 komputer aktif (dicek di service).
+model MachineAssignment {
+  id           String    @id @default(uuid())
+  machineId    String
+  employeeId   String
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+  assignedById String?
+
+  machine    Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  assignedBy User?    @relation("AssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([machineId, endedAt])
+  @@index([employeeId, endedAt])
+  @@map("machine_assignments")
+}
+
+// Komponen aktif = removedAt null. Kalau diganti, baris lama ditutup (removedAt)
+// dan baris baru dibuat -> otomatis jadi riwayat.
+model Component {
+  id           String          @id @default(uuid())
+  machineId    String
+  type         ComponentType
+  manufacturer String?
+  model        String
+  serialNumber String?
+  capacity     String?         // contoh: "32 GB", "2 TB", "850 W"
+  slot         String?         // contoh: "DIMM 2", "Disk 0", "PCIe x16"
+  specs        Json?           // detail tambahan (clock, core, VRAM, dll.)
+  source       ComponentSource
+  firstSeenAt  DateTime        @default(now())
+  removedAt    DateTime?
+  notes        String?
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, removedAt])
+  @@index([type])
+  @@map("components")
+}
+
+// ============================================================
+// MONITORING & JARINGAN
+// ============================================================
+
+// Disimpan 7 hari, dihapus otomatis oleh job
+model MachineMetric {
+  id         BigInt   @id @default(autoincrement())
+  machineId  String
+  cpuPercent Float
+  ramPercent Float
+  gpuPercent Float?
+  createdAt  DateTime @default(now())
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, createdAt])
+  @@map("machine_metrics")
+}
+
+// Hasil collector MikroTik (DHCP lease + ARP).
+// machineId null = perangkat belum punya agent.
+model NetworkDevice {
+  id          String        @id @default(uuid())
+  macAddress  String        @unique
+  ipAddress   String
+  hostname    String?
+  source      NetworkSource
+  machineId   String?
+  ignored     Boolean       @default(false) // untuk printer/switch/dll. yang tidak perlu agent
+  isRandomMac Boolean       @default(false) // MAC acak (private MAC HP/laptop), disembunyikan default
+  firstSeenAt DateTime      @default(now())
+  lastSeenAt  DateTime      @default(now())
+
+  machine Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
+
+  @@index([machineId])
+  @@index([lastSeenAt])
+  @@map("network_devices")
+}
