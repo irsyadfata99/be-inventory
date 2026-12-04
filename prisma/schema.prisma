@@ -191,6 +191,8 @@ model Machine {
   serialNumber   String?
   location       String?       // contoh: Ruang Render, Server Room
   exportedAt     DateTime?     // waktu file export terakhir (source EXPORT)
+  avicaId        String?       // ID remote Avica
+  avicaPassword  String?       // password Avica, TERENKRIPSI (lib/secret-box.ts)
   agentId        String?       @unique // dibuat agent saat install pertama
   agentTokenHash String?       @unique // token agent (hash), untuk auth heartbeat
   agentVersion   String?

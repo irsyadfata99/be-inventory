@@ -51,10 +51,7 @@ export const importExport: RequestHandler = async (req, res) => {
     metadata: {
       hostname: input.hostname,
       exportedAt: input.exportedAt,
-      ...(!result.isFirstReport && {
-        added: result.added,
-        removed: result.removed,
-      }),
+      ...(!result.isFirstReport && { added: result.added, removed: result.removed }),
     },
   });
   res.status(result.isNew ? 201 : 200).json({
@@ -68,11 +65,16 @@ export const update: RequestHandler = async (req, res) => {
   const { id } = machineIdParam.parse(req.params);
   const input = updateMachineSchema.parse(req.body);
   const machine = await service.updateMachine(id, input);
+  // Jangan pernah simpan password ke audit log
+  const { avicaPassword, ...changes } = input;
   await writeAudit(req, {
     action: "machine.update",
     entityType: "machine",
     entityId: id,
-    metadata: { hostname: machine.hostname, changes: input },
+    metadata: {
+      hostname: machine.hostname,
+      changes: { ...changes, ...(avicaPassword !== undefined && { avicaPassword: avicaPassword ? "(changed)" : "(removed)" }) },
+    },
   });
   res.json({ machine });
 };
@@ -85,10 +87,7 @@ export const assign: RequestHandler = async (req, res) => {
     action: "machine.assign",
     entityType: "machine",
     entityId: id,
-    metadata: {
-      hostname: result.machine.hostname,
-      employee: result.employee.name,
-    },
+    metadata: { hostname: result.machine.hostname, employee: result.employee.name },
   });
   res.json({ ok: true });
 };
@@ -115,6 +114,36 @@ export const regenerateToken: RequestHandler = async (req, res) => {
     metadata: { hostname: machine.hostname, assetTag: machine.assetTag },
   });
   res.json({ machine });
+};
+
+export const revealAvica: RequestHandler = async (req, res) => {
+  const { id } = machineIdParam.parse(req.params);
+  const result = await service.revealAvicaPassword(id);
+  await writeAudit(req, {
+    action: "machine.reveal-avica",
+    entityType: "machine",
+    entityId: id,
+    metadata: { hostname: result.hostname },
+  });
+  res.set("Cache-Control", "no-store");
+  res.json({ avicaId: result.avicaId, password: result.password });
+};
+
+export const wake: RequestHandler = async (req, res) => {
+  const { id } = machineIdParam.parse(req.params);
+  const result = await service.wakeMachine(id);
+  await writeAudit(req, { action: "machine.wake", entityType: "machine", entityId: id, metadata: result });
+  res.json({ ok: true, ...result });
+};
+
+export const wakeAll: RequestHandler = async (req, res) => {
+  const result = await service.wakeAllOffline();
+  await writeAudit(req, {
+    action: "machine.wake-all",
+    entityType: "machine",
+    metadata: { woken: result.woken, failed: result.failed },
+  });
+  res.json(result);
 };
 
 export const remove: RequestHandler = async (req, res) => {

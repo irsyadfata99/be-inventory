@@ -2,12 +2,8 @@ import { env } from "../../config/env.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { HttpError } from "../../lib/http-error.js";
-import { mailboxExists } from "../../lib/webmail.js";
-import type {
-  CreateEmployeeInput,
-  ListEmployeesQuery,
-  UpdateEmployeeInput,
-} from "./employees.schema.js";
+import { listMailboxes, mailboxStatus } from "../../lib/webmail.js";
+import type { CreateEmployeeInput, ListEmployeesQuery, UpdateEmployeeInput } from "./employees.schema.js";
 
 const ref = { select: { id: true, name: true } } as const;
 
@@ -22,9 +18,7 @@ const employeeInclude = {
     select: {
       id: true,
       startedAt: true,
-      machine: {
-        select: { id: true, hostname: true, ipAddress: true, status: true },
-      },
+      machine: { select: { id: true, hostname: true, ipAddress: true, status: true, avicaId: true } },
     },
   },
 } satisfies Prisma.EmployeeInclude;
@@ -60,9 +54,7 @@ export async function getEmployee(id: string) {
           id: true,
           startedAt: true,
           endedAt: true,
-          machine: {
-            select: { id: true, hostname: true, ipAddress: true, status: true },
-          },
+          machine: { select: { id: true, hostname: true, ipAddress: true, status: true, avicaId: true } },
         },
         orderBy: { startedAt: "desc" },
       },
@@ -72,10 +64,7 @@ export async function getEmployee(id: string) {
   return employee;
 }
 
-async function validateEmail(
-  email: string | null | undefined,
-  excludeId?: string,
-) {
+async function validateEmail(email: string | null | undefined, excludeId?: string) {
   if (!email) return;
   if (!email.endsWith(`@${env.ALLOWED_EMAIL_DOMAIN}`)) {
     throw HttpError.badRequest(`Email harus @${env.ALLOWED_EMAIL_DOMAIN}`);
@@ -85,18 +74,16 @@ async function validateEmail(
     select: { name: true },
   });
   if (taken) throw HttpError.conflict(`Email sudah dipakai oleh ${taken.name}`);
-  if (!(await mailboxExists(email))) {
-    throw HttpError.badRequest("Mailbox ini tidak ditemukan di mail server");
-  }
+  const status = await mailboxStatus(email);
+  if (status === "missing") throw HttpError.badRequest("Mailbox ini tidak ditemukan di mail server");
+  if (status === "disabled") throw HttpError.badRequest("Mailbox ini sedang dinonaktifkan di mail server");
 }
 
 function toData(input: UpdateEmployeeInput) {
   const { departmentIds: _d, joinDate, ...rest } = input;
   return {
     ...rest,
-    ...(joinDate !== undefined && {
-      joinDate: joinDate ? new Date(joinDate) : null,
-    }),
+    ...(joinDate !== undefined && { joinDate: joinDate ? new Date(joinDate) : null }),
   };
 }
 
@@ -115,21 +102,15 @@ export async function createEmployee(input: CreateEmployeeInput) {
 }
 
 export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
-  const current = await prisma.employee.findUnique({
-    where: { id },
-    select: { id: true, email: true },
-  });
+  const current = await prisma.employee.findUnique({ where: { id }, select: { id: true, email: true } });
   if (!current) throw HttpError.notFound("Karyawan tidak ditemukan");
-  if (input.email && input.email !== current.email)
-    await validateEmail(input.email, id);
+  if (input.email && input.email !== current.email) await validateEmail(input.email, id);
 
   return prisma.employee.update({
     where: { id },
     data: {
       ...toData(input),
-      ...(input.departmentIds && {
-        departments: { set: input.departmentIds.map((d) => ({ id: d })) },
-      }),
+      ...(input.departmentIds && { departments: { set: input.departmentIds.map((d) => ({ id: d })) } }),
     } as Prisma.EmployeeUncheckedUpdateInput,
     include: employeeInclude,
   });
@@ -142,10 +123,18 @@ export async function deleteEmployee(id: string) {
   });
   if (!employee) throw HttpError.notFound("Karyawan tidak ditemukan");
   if (employee._count.assignments > 0) {
-    throw HttpError.conflict(
-      "Karyawan punya riwayat pemakaian komputer, nonaktifkan saja (isActive=false)",
-    );
+    throw HttpError.conflict("Karyawan punya riwayat pemakaian komputer, nonaktifkan saja (isActive=false)");
   }
   await prisma.employee.delete({ where: { id } });
   return employee;
+}
+
+/** Daftar mailbox untuk dropdown form karyawan, ditandai sudah dipakai siapa */
+export async function listMailboxOptions() {
+  const [mailboxes, used] = await Promise.all([
+    listMailboxes(),
+    prisma.employee.findMany({ where: { email: { not: null } }, select: { id: true, name: true, email: true } }),
+  ]);
+  const byEmail = new Map(used.map((e) => [e.email!, { id: e.id, name: e.name }]));
+  return mailboxes.map((m) => ({ ...m, employee: byEmail.get(m.email) ?? null }));
 }

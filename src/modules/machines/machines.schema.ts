@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  DeviceType,
-  MachineSource,
-  MachineStatus,
-} from "../../generated/prisma/client.js";
+import { DeviceType, MachineSource, MachineStatus } from "../../generated/prisma/client.js";
 import { ASSET_TAG_REGEX } from "../../lib/asset-tag.js";
 
 const text = (max: number) => z.string().trim().max(max).nullable().optional();
@@ -12,10 +8,7 @@ const assetTag = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(
-    ASSET_TAG_REGEX,
-    "Asset tag hanya huruf besar, angka dan '-', 3-30 karakter",
-  );
+  .regex(ASSET_TAG_REGEX, "Asset tag hanya huruf besar, angka dan '-', 3-30 karakter");
 
 export const machineIdParam = z.object({ id: z.uuid("ID tidak valid") });
 
@@ -34,10 +27,7 @@ export const createMachineSchema = z
     type: z.enum(DeviceType),
     assetTag: assetTag.optional(), // kosong = dibuat otomatis
     ipAddress: text(45),
-    macAddresses: z
-      .array(z.string().trim().regex(macRegex, "Format MAC tidak valid"))
-      .max(16)
-      .default([]),
+    macAddresses: z.array(z.string().trim().regex(macRegex, "Format MAC tidak valid")).max(16).default([]),
     brand: text(100),
     model: text(100),
     serialNumber: text(200),
@@ -55,6 +45,9 @@ export const createMachineSchema = z
 /** Field yang selalu boleh diubah */
 const commonFields = {
   assetTag: assetTag.optional(),
+  // Remote Avica: password disimpan terenkripsi, null = hapus
+  avicaId: text(50),
+  avicaPassword: z.string().max(100).nullable().optional(),
   brand: text(100),
   model: text(100),
   serialNumber: text(200),
@@ -70,30 +63,20 @@ const manualOnlyFields = {
   type: z.enum(DeviceType).optional(),
   ipAddress: text(45),
   os: text(200),
-  macAddresses: z
-    .array(z.string().trim().regex(macRegex, "Format MAC tidak valid"))
-    .max(16)
-    .optional(),
+  macAddresses: z.array(z.string().trim().regex(macRegex, "Format MAC tidak valid")).max(16).optional(),
 };
 export const MANUAL_ONLY_KEYS = Object.keys(manualOnlyFields);
 
 export const updateMachineSchema = z
   .object({ ...commonFields, ...manualOnlyFields })
-  .refine((v) => Object.keys(v).length > 0, {
-    message: "Tidak ada data yang diubah",
-  });
+  .refine((v) => Object.keys(v).length > 0, { message: "Tidak ada data yang diubah" });
 
 export const assignSchema = z.object({
   employeeId: z.uuid("ID karyawan tidak valid"),
 });
 
 export const metricsQuery = z.object({
-  hours: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(24 * 7)
-    .default(24),
+  hours: z.coerce.number().int().min(1).max(24 * 7).default(24),
 });
 
 export type ListMachinesQuery = z.infer<typeof listMachinesQuery>;

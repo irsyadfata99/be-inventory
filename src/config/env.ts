@@ -3,9 +3,7 @@ import { z } from "zod";
 
 const envSchema = z.object({
   // App
-  NODE_ENV: z
-    .enum(["development", "production", "test"])
-    .default("development"),
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4100),
   CORS_ORIGIN: z.string().min(1),
   // Jumlah proxy di depan backend (VPS Nginx -> Nginx frontend -> backend = 2)
@@ -33,15 +31,12 @@ const envSchema = z.object({
   MIKROTIK_INSECURE_TLS: z.stringbool().default(false),
   MIKROTIK_SYNC_CRON: z.string().default("* * * * *"),
   // Subnet LAN kantor, pisahkan koma. Kosong = semua IP disimpan.
+  // Interface LAN di MikroTik untuk Wake-on-LAN (mis. bridge-lan / DATA_10G_01). Kosong = WOL nonaktif.
+  MIKROTIK_WOL_INTERFACE: z.string().default(""),
   MIKROTIK_LAN_SUBNETS: z
     .string()
     .default("")
-    .transform((v) =>
-      v
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-    ),
+    .transform((v) => v.split(",").map((x) => x.trim()).filter(Boolean)),
 
   // be-webmail
   WEBMAIL_API_URL: z.url(),
@@ -49,6 +44,8 @@ const envSchema = z.object({
   WEBMAIL_VALIDATE_EMAIL: z.stringbool().default(false),
 
   // Agent
+  // Kunci enkripsi password remote (Avica): 64 karakter hex (32 byte)
+  REMOTE_SECRET_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "REMOTE_SECRET_KEY harus 64 karakter hex"),
   AGENT_ENROLL_KEY: z.string().min(32, "AGENT_ENROLL_KEY minimal 32 karakter"),
   AGENT_HEARTBEAT_SECONDS: z.coerce.number().int().positive().default(30),
   OFFLINE_AFTER_SECONDS: z.coerce.number().int().positive().default(120),
