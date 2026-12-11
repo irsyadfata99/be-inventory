@@ -45,6 +45,21 @@ enum MachineSource {
   MANUAL  // diinput lewat web (server, MikroTik, printer, dll.)
 }
 
+enum CommandType {
+  SHUTDOWN
+  RESTART
+  CANCEL // batalkan shutdown/restart yang sedang hitung mundur
+}
+
+enum CommandStatus {
+  PENDING   // menunggu diambil agent (lewat heartbeat)
+  SENT      // sudah diambil agent
+  DONE      // agent melapor berhasil
+  FAILED    // agent melapor gagal
+  CANCELLED // dibatalkan sebelum diambil agent
+  EXPIRED   // tidak diambil sampai batas waktu
+}
+
 enum ComponentType {
   CPU
   MOTHERBOARD
@@ -212,6 +227,7 @@ model Machine {
   assignments    MachineAssignment[]
   metrics        MachineMetric[]
   networkDevices NetworkDevice[]
+  commands       MachineCommand[]
 
   @@index([status])
   @@index([type])
@@ -312,4 +328,25 @@ model NetworkDevice {
   @@index([machineId])
   @@index([lastSeenAt])
   @@map("network_devices")
+}
+
+// Perintah daya dari web ke agent (shutdown / restart / batal)
+model MachineCommand {
+  id           String        @id @default(uuid())
+  machineId    String
+  type         CommandType
+  status       CommandStatus @default(PENDING)
+  delaySeconds Int           @default(60)
+  message      String?
+  error        String?
+  createdById  String?
+  createdAt    DateTime      @default(now())
+  expiresAt    DateTime
+  sentAt       DateTime?
+  finishedAt   DateTime?
+
+  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, status])
+  @@map("machine_commands")
 }

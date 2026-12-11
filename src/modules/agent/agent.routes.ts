@@ -15,3 +15,4 @@ export const agentRoutes = Router();
 agentRoutes.post("/register", registerLimiter, requireEnrollKey, ctrl.register);
 agentRoutes.post("/heartbeat", requireAgent, ctrl.heartbeat);
 agentRoutes.put("/inventory", requireAgent, ctrl.inventory);
+agentRoutes.post("/commands/:id/ack", requireAgent, ctrl.ackCommand);

@@ -12,6 +12,7 @@ import { masterRoutes } from "./modules/master/master.routes.js";
 import { employeesRoutes } from "./modules/employees/employees.routes.js";
 import { agentRoutes } from "./modules/agent/agent.routes.js";
 import { machinesRoutes } from "./modules/machines/machines.routes.js";
+import { powerRoutes } from "./modules/power/power.routes.js";
 import { componentsRoutes } from "./modules/components/components.routes.js";
 import { networkRoutes } from "./modules/network/network.routes.js";
 import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
@@ -36,12 +37,9 @@ export function createApp() {
   );
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
-  app.use(
-    pinoHttp({
-      logger,
-      autoLogging: { ignore: (req) => req.url === "/api/health" },
-    }),
-  );
+  // Jangan log request rutin (health check & heartbeat agent tiap 30 detik) supaya log tidak penuh
+  const QUIET = ["/api/health", "/api/agent/heartbeat"];
+  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => QUIET.includes(req.url ?? "") } }));
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok", time: new Date().toISOString() });
@@ -52,6 +50,7 @@ export function createApp() {
   app.use("/api/master", masterRoutes);
   app.use("/api/employees", employeesRoutes);
   app.use("/api/agent", agentRoutes);
+  app.use("/api/machines", powerRoutes); // /power-bulk, /:id/power (sebelum machinesRoutes)
   app.use("/api/machines", machinesRoutes);
   app.use("/api/components", componentsRoutes);
   app.use("/api/network", networkRoutes);
