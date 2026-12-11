@@ -1,10 +1,5 @@
 import { env } from "../../config/env.js";
-import {
-  ComponentSource,
-  MachineSource,
-  MachineStatus,
-  Prisma,
-} from "../../generated/prisma/client.js";
+import { ComponentSource, MachineSource, MachineStatus, Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { HttpError } from "../../lib/http-error.js";
 import { ensureAssetIdentity } from "../../lib/asset-tag.js";
@@ -72,9 +67,7 @@ export async function importExport(input: ExportFileInput) {
   const { machineId, isNew } = await prisma.$transaction(async (tx) => {
     const existing = await findExisting(tx, input.agentId, macs);
     if (existing?.source === MachineSource.AGENT) {
-      throw HttpError.conflict(
-        `${existing.hostname} sudah terhubung lewat agent, tidak perlu import`,
-      );
+      throw HttpError.conflict(`${existing.hostname} sudah terhubung lewat agent, tidak perlu import`);
     }
     const data = {
       agentId: input.agentId,
@@ -88,9 +81,7 @@ export async function importExport(input: ExportFileInput) {
     };
     const m = existing
       ? await tx.machine.update({ where: { id: existing.id }, data })
-      : await tx.machine.create({
-          data: { ...data, isShared: true, sharedLabel: input.hostname },
-        });
+      : await tx.machine.create({ data: { ...data, isShared: true, sharedLabel: input.hostname } });
     await ensureAssetIdentity(tx, m.id);
     return { machineId: m.id, isNew: !existing };
   });
@@ -108,18 +99,9 @@ export async function heartbeat(machineId: string, input: HeartbeatInput) {
         lastSeenAt: now,
         status: input.idle ? MachineStatus.IDLE : MachineStatus.ONLINE,
         ...(input.ipAddress && { ipAddress: input.ipAddress }),
-        ...(input.loggedInUser !== undefined && {
-          loggedInUser: input.loggedInUser,
-        }),
+        ...(input.loggedInUser !== undefined && { loggedInUser: input.loggedInUser }),
       },
-      select: {
-        id: true,
-        hostname: true,
-        status: true,
-        lastSeenAt: true,
-        ipAddress: true,
-        loggedInUser: true,
-      },
+      select: { id: true, hostname: true, status: true, lastSeenAt: true, ipAddress: true, loggedInUser: true },
     }),
     prisma.machineMetric.create({
       data: {
@@ -142,39 +124,41 @@ export async function syncInventory(machineId: string, input: InventoryInput) {
   return prisma.$transaction(async (tx) => {
     await tx.machine.update({
       where: { id: machineId },
-      data: {
-        hostname: input.hostname,
-        os: input.os,
-        agentVersion: input.agentVersion,
-      },
+      data: { hostname: input.hostname, os: input.os, agentVersion: input.agentVersion },
     });
     if (input.interfaces.length) {
       await syncInterfaces(tx, machineId, input.interfaces);
-      await linkNetworkDevices(
-        tx,
-        machineId,
-        input.interfaces.map((i) => normalizeMac(i.mac)),
-      );
+      await linkNetworkDevices(tx, machineId, input.interfaces.map((i) => normalizeMac(i.mac)));
     }
 
     const current = await tx.component.findMany({
       where: { machineId, source: ComponentSource.AGENT, removedAt: null },
     });
     const isFirstReport = current.length === 0;
-    const remaining = new Map(current.map((c) => [componentKey(c), c]));
+
+    // Multimap: satu kunci bisa punya BEBERAPA komponen.
+    // Penting untuk RAM murah yang semua keping-nya melapor serial/slot yang sama
+    // (sebelumnya hanya 1 yang cocok, sisanya dibuat ulang setiap sync -> RAM menumpuk).
+    const remaining = new Map<string, typeof current>();
+    for (const c of current) {
+      const key = componentKey(c);
+      const list = remaining.get(key);
+      if (list) list.push(c);
+      else remaining.set(key, [c]);
+    }
 
     const added: ComponentInput[] = [];
     for (const c of input.components) {
       const key = componentKey(c);
-      const match = remaining.get(key);
+      const match = remaining.get(key)?.shift();
       if (match) {
-        remaining.delete(key);
         // update info kecil (tanpa membuat riwayat baru)
         await tx.component.update({
           where: { id: match.id },
           data: {
             manufacturer: c.manufacturer ?? null,
             capacity: c.capacity ?? null,
+            slot: c.slot ?? null,
             specs: (c.specs ?? undefined) as Prisma.InputJsonValue | undefined,
           },
         });
@@ -196,7 +180,7 @@ export async function syncInventory(machineId: string, input: InventoryInput) {
       }
     }
 
-    const removed = [...remaining.values()];
+    const removed = [...remaining.values()].flat();
     if (removed.length) {
       await tx.component.updateMany({
         where: { id: { in: removed.map((r) => r.id) } },
@@ -218,33 +202,19 @@ export async function syncInventory(machineId: string, input: InventoryInput) {
 async function findExisting(tx: Tx, agentId: string, macs: string[]) {
   return (
     (await tx.machine.findUnique({ where: { agentId } })) ??
-    (
-      await tx.networkInterface.findFirst({
-        where: { macAddress: { in: macs } },
-        select: { machine: true },
-      })
-    )?.machine ??
+    (await tx.networkInterface.findFirst({ where: { macAddress: { in: macs } }, select: { machine: true } }))
+      ?.machine ??
     null
   );
 }
 
 /** Kunci pencocokan komponen: serial kalau ada, kalau tidak slot + model */
-function componentKey(c: {
-  type: string;
-  serialNumber?: string | null;
-  slot?: string | null;
-  model: string;
-}) {
+function componentKey(c: { type: string; serialNumber?: string | null; slot?: string | null; model: string }) {
   const sn = c.serialNumber?.trim();
   return sn ? `${c.type}|sn:${sn}` : `${c.type}|${c.slot ?? ""}|${c.model}`;
 }
 
-function summary(c: {
-  type: string;
-  model: string;
-  capacity?: string | null;
-  slot?: string | null;
-}) {
+function summary(c: { type: string; model: string; capacity?: string | null; slot?: string | null }) {
   return `${c.type}: ${c.model}${c.capacity ? ` (${c.capacity})` : ""}${c.slot ? ` @ ${c.slot}` : ""}`;
 }
 
